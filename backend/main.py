@@ -827,7 +827,7 @@ def ask_claude(msgs):
     global _ai_client
     if _ai_client is None:
         _ai_client = anthropic.Anthropic(timeout=25, max_retries=1)  # reads ANTHROPIC_API_KEY from the environment
-    r = _ai_client.messages.create(model=os.getenv("ASSISTANT_MODEL", "claude-haiku-5-5"), max_tokens=500, system=ASSISTANT_SYSTEM, messages=msgs)
+    r = _ai_client.messages.create(model=os.getenv("ASSISTANT_MODEL", "claude-3-5-haiku-latest"), max_tokens=500, system=ASSISTANT_SYSTEM, messages=msgs)
     if r.stop_reason == "refusal":
         return "Sorry, I can't help with that. I can answer questions about using CampusLaunch."
     return "".join(b.text for b in r.content if b.type == "text").strip()
