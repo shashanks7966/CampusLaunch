@@ -797,16 +797,38 @@ def ai_allow(uid):
 # --- assistant helpers (choose the AI provider; free FAQ answers if the AI is unavailable) ---
 def assistant_provider():
     p = os.getenv("ASSISTANT_PROVIDER", "").lower()
+    if p == "groq" and os.getenv("GROQ_API_KEY"):
+        return "groq"
     if p == "gemini" and os.getenv("GEMINI_API_KEY"):
         return "gemini"
     if p == "claude" and anthropic and os.getenv("ANTHROPIC_API_KEY"):
         return "claude"
-    if p == "":  # not chosen: use whichever key exists
+    if p == "":
+        if os.getenv("GROQ_API_KEY"):
+            return "groq"
         if os.getenv("GEMINI_API_KEY"):
             return "gemini"
         if anthropic and os.getenv("ANTHROPIC_API_KEY"):
             return "claude"
     return "faq"
+
+
+def ask_groq(msgs):
+    model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    body = {
+        "model": model,
+        "messages": [{"role": "system", "content": ASSISTANT_SYSTEM}] + msgs,
+        "max_tokens": 500,
+    }
+    r = httpx.post(
+        "https://groq.com",
+        headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
+        json=body,
+        timeout=25,
+    )
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"].strip()
+
 
 
 def ask_gemini(msgs):
@@ -881,9 +903,15 @@ def assistant(d: AssistantIn, creds: Optional[HTTPAuthorizationCredentials] = De
     ai_allow(uid)
     provider, reply = assistant_provider(), ""
     try:
-        reply = ask_gemini(msgs) if provider == "gemini" else ask_claude(msgs) if provider == "claude" else ""
+        if provider == "groq":
+            reply = ask_groq(msgs)
+        elif provider == "gemini":
+            reply = ask_gemini(msgs)
+        elif provider == "claude":
+            reply = ask_claude(msgs)
     except httpx.HTTPStatusError as e:
         print("Assistant HTTP error:", provider, e.response.status_code, e.response.text[:500], flush=True)
     except Exception as e:
-        print("Assistant error:", provider, type(e).__name__, str(e)[:300], flush=True)  # shows the real reason in the hosting logs
+        print("Assistant error:", provider, type(e).__name__, str(e)[:300], flush=True)
+
     return {"reply": reply or faq_answer(msgs[-1]["content"])}  # free FAQ answer if the AI is off, out of quota, or failed
