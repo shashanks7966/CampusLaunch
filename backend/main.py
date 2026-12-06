@@ -4,6 +4,10 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 import httpx
+try:
+    import anthropic  # the AI assistant needs this library; the rest of the site works without it
+except ImportError:
+    anthropic = None
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
@@ -12,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
+from typing import Literal
 
 load_dotenv()  # reads the .env file when running on your own computer
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -215,6 +220,7 @@ def init_db():
 async def lifespan(app):
     pool.open()
     init_db()
+    startup_notes()
     yield
     pool.close()
 
@@ -742,3 +748,140 @@ def oauth_callback(provider: str, request: Request, code: str = "", state: str =
     db.commit()
     resp.delete_cookie("oauth_nonce")
     return resp
+
+
+# ---------- AI help assistant ----------
+ASSISTANT_SYSTEM = """You are the CampusLaunch help assistant. CampusLaunch is a website where engineering students share project ideas, find teammates by skills, and form teams. You only help people use the website. Be friendly and brief (under 120 words unless steps are needed). Use plain text with short numbered steps. Do not use markdown, bold, or tables.
+
+What you know about the site:
+- Sign in: with college USN and password, with "Continue with GitHub" (Google and LinkedIn may also appear), or Demo Mode to look around. "Remember me" keeps you signed in longer. There is no password reset yet: ask an admin to delete the account so you can register again.
+- Sign up needs name, college, USN, password, and a phone number or email.
+- Profile page: edit name, college, department, year, skills, interests, phone, email, and USN (a USN must be unique). You need a USN, college, and a phone number or email before you can post an idea or request to join; the site sends you to the Profile page until this is done. Connect GitHub under Profile, Connected accounts.
+- Explore page: search box, filters (branch or course, project status, skills needed), and sorting. Each card shows team size, spots left, meeting place and time, and roles needed. "View Details" opens the project.
+- Post an idea: "+ Post an Idea" has two steps. Step 1: title, description, branch restrictions. Step 2: category, status, technologies, roles needed, skills wanted, meeting place and time, team size (including you), and goal. The person who posts is the team lead.
+- Join a team: open a project and click "Request to join". The owner sees your skills and contact details, can open your profile, then accepts or rejects. You get a notification. If rejected you can request again. You cannot request when the team is full. Members can leave from the project page.
+- Owners can edit or delete their project, change its status (Planning, In Progress, Completed), and use "Set role" to give members roles.
+- Team members can open each other's profiles with the "Profile" button on the team list. Owners can also open profiles of people waiting to join. A profile shows skills, interests, contact details, GitHub projects, and CampusLaunch projects.
+- Dashboard: your projects, projects you joined, requests to approve, notifications, recommended projects (matched to your skills and interests), and recent activity.
+- Admins can see statistics, manage students, and remove projects.
+- If the first page load is slow, the server may be waking up. Wait about a minute and refresh.
+
+Rules: Do not invent features. If you do not know, or the question is not about using this website, say so politely and suggest asking a project owner or the site admin. Never ask for passwords or personal details, and never claim to see anyone's account or data. Reply in the language the user writes in."""
+_ai_client = None
+_ai_hits = {}  # user id -> times of recent questions (limits cost and abuse)
+_ai_day = {"d": "", "n": 0}
+
+
+class ChatMsg(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1000)
+
+
+class AssistantIn(BaseModel):
+    messages: list[ChatMsg] = Field(min_length=1, max_length=20)
+
+
+def ai_allow(uid):
+    now = time.time()
+    hits = [t for t in _ai_hits.get(uid, []) if now - t < 3600]
+    if len(hits) >= int(os.getenv("ASSISTANT_PER_HOUR", "20")):
+        raise HTTPException(429, "You've asked a lot of questions. Please try again in a while.")
+    today = time.strftime("%Y-%m-%d")
+    if _ai_day["d"] != today:
+        _ai_day.update(d=today, n=0)
+    if _ai_day["n"] >= int(os.getenv("ASSISTANT_PER_DAY", "1000")):
+        raise HTTPException(429, "The assistant has reached its daily limit. Please try again tomorrow.")
+    hits.append(now); _ai_hits[uid] = hits; _ai_day["n"] += 1
+
+
+# --- assistant helpers (choose the AI provider; free FAQ answers if the AI is unavailable) ---
+def assistant_provider():
+    p = os.getenv("ASSISTANT_PROVIDER", "").lower()
+    if p == "gemini" and os.getenv("GEMINI_API_KEY"):
+        return "gemini"
+    if p == "claude" and anthropic and os.getenv("ANTHROPIC_API_KEY"):
+        return "claude"
+    if p == "":  # not chosen: use whichever key exists
+        if os.getenv("GEMINI_API_KEY"):
+            return "gemini"
+        if anthropic and os.getenv("ANTHROPIC_API_KEY"):
+            return "claude"
+    return "faq"
+
+
+def ask_gemini(msgs):
+    model = os.getenv("GEMINI_MODEL", "gemini-flash-latest")  # copy the exact name from Google AI Studio if this one stops working
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
+        raise ValueError("bad GEMINI_MODEL")
+    body = {"systemInstruction": {"parts": [{"text": ASSISTANT_SYSTEM}]},
+            "contents": [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in msgs],
+            "generationConfig": {"maxOutputTokens": 1000}}
+    r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                   headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]}, json=body, timeout=25)
+    r.raise_for_status()
+    parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+    return "".join(p.get("text", "") for p in parts).strip()
+
+
+def ask_claude(msgs):
+    global _ai_client
+    if _ai_client is None:
+        _ai_client = anthropic.Anthropic(timeout=25, max_retries=1)  # reads ANTHROPIC_API_KEY from the environment
+    r = _ai_client.messages.create(model=os.getenv("ASSISTANT_MODEL", "claude-haiku-5-5"), max_tokens=500, system=ASSISTANT_SYSTEM, messages=msgs)
+    if r.stop_reason == "refusal":
+        return "Sorry, I can't help with that. I can answer questions about using CampusLaunch."
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
+
+FAQ = [
+    (("password", "forgot", "reset", "locked out"), "There is no password reset yet. Ask the site admin to delete your account, then register again."),
+    (("sign up", "register", "create account", "new account"), "To sign up, click Create an account and enter your name, college, USN, password, and a phone number or email. You can also continue with GitHub."),
+    (("sign in", "log in", "login", "remember"), "Sign in with your USN and password, or use Continue with GitHub. Tick Remember me to stay signed in longer. Demo Mode lets you look around without an account."),
+    (("post", "idea", "pitch", "create project", "new project"), "To post an idea:\n1. Click + Post an Idea.\n2. Step 1: title, description, branch restrictions.\n3. Step 2: category, status, technologies, roles needed, skills, meeting place and time, team size.\nYou need your USN, college, and a phone number or email in your Profile first."),
+    (("join", "request", "apply", "team full"), "To join a team:\n1. Open Explore and click View Details on a project.\n2. Click Request to join.\n3. The owner sees your skills and contact details, then accepts or rejects. You get a notification. You cannot request when the team is full."),
+    (("accept", "reject", "approve", "owner", "leader"), "Owners see join requests on the Dashboard. Use Profile to check the applicant's skills, contact details, and GitHub work, then click Accept or Reject. The student gets a notification."),
+    (("profile", "usn", "edit", "skills", "interests", "phone", "email", "contact"), "Open Profile from the top menu to edit your name, college, department, year, USN, phone, email, skills, and interests. You need a USN, college, and a phone number or email before you can post or join."),
+    (("github", "connect", "google", "linkedin", "social"), "Go to Profile, then Connected accounts, and click Connect next to GitHub. Teammates can then see your public GitHub projects. Google or LinkedIn buttons appear only if the site has them enabled."),
+    (("dashboard", "notification", "recommend", "activity"), "The Dashboard shows your projects, projects you joined, requests waiting for you, notifications, recommended projects matched to your skills, and recent activity. Add skills in your Profile for better recommendations."),
+    (("role", "assign", "responsibility"), "Project owners can open their project and click Set role next to a team member to assign a role such as Frontend or Designer."),
+    (("leave", "quit"), "Open the project and click Leave project. Owners cannot leave; they can delete the project instead."),
+    (("delete", "status", "planning", "completed", "edit project"), "Owners can open their project to edit it, change its status (Planning, In Progress, Completed), or delete it."),
+    (("filter", "search", "find", "explore", "sort"), "On Explore, use the search box at the top, and the Filters panel for branch or course, project status, and skills. Use Sort by to reorder."),
+    (("admin",), "Admins can see statistics, manage students, and remove projects from the Admin page."),
+    (("slow", "loading", "wake", "not loading", "error", "cannot reach", "can't reach"), "If the site is slow or shows a connection error, the server may be waking up. Wait about a minute and refresh the page."),
+]
+
+
+def faq_answer(question):
+    q, best, top = question.lower(), None, 0
+    for keys, ans in FAQ:
+        n = sum(k in q for k in keys)
+        if n > top:
+            best, top = ans, n
+    return best or "I'm not sure about that. You can ask a project owner or the site admin. I can help with posting ideas, joining teams, your profile, and signing in."
+
+
+def startup_notes():
+    if assistant_provider() == "gemini":
+        print("=" * 72, "\nREMINDER: the AI assistant uses a FREE-TIER Gemini key (for development only).\n"
+              "Before handing over to the college, replace it with the college's own key,\nor change ASSISTANT_PROVIDER. See README.md, 'Before handover'.\n" + "=" * 72, flush=True)
+# --- end assistant helpers ---
+
+
+@app.post("/assistant")
+def assistant(d: AssistantIn, creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)):
+    uid = read_token(creds.credentials) if creds else None  # token check only: no database connection is held while the AI answers
+    if not uid:
+        raise HTTPException(401, "Please sign in")
+    msgs = [{"role": m.role, "content": m.content} for m in d.messages][-8:]
+    while msgs and msgs[0]["role"] != "user":
+        msgs.pop(0)
+    if not msgs or msgs[-1]["role"] != "user":
+        raise HTTPException(400, "Send a question to the assistant.")
+    ai_allow(uid)
+    provider, reply = assistant_provider(), ""
+    try:
+        reply = ask_gemini(msgs) if provider == "gemini" else ask_claude(msgs) if provider == "claude" else ""
+    except Exception as e:
+        print("Assistant error:", provider, type(e).__name__, str(e)[:300], flush=True)  # shows the real reason in the hosting logs
+    return {"reply": reply or faq_answer(msgs[-1]["content"])}  # free FAQ answer if the AI is off, out of quota, or failed
