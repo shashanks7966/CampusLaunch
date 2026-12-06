@@ -902,6 +902,7 @@ def assistant(d: AssistantIn, creds: Optional[HTTPAuthorizationCredentials] = De
         raise HTTPException(400, "Send a question to the assistant.")
     ai_allow(uid)
     provider, reply = assistant_provider(), ""
+    print("Provider used:", provider, flush=True)
     try:
         if provider == "groq":
             reply = ask_groq(msgs)
