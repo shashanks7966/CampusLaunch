@@ -821,7 +821,7 @@ def ask_groq(msgs):
         "max_tokens": 500,
     }
     r = httpx.post(
-        "https://groq.com",
+        "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
         json=body,
         timeout=25,
