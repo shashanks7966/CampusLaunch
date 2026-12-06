@@ -79,6 +79,17 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 .mfull{display:none;height:150px;max-width:300px;margin-bottom:14px;background-position:left center;background-size:contain}
 .fcard{width:min(300px,100%);height:182px;border-radius:18px;background-color:#fff;background-position:center;background-size:90%;box-shadow:0 10px 30px rgba(0,0,0,.28)}
 @media(max-width:800px){.mfull{display:block}}
+#helpBtn{position:fixed;right:18px;bottom:18px;z-index:12;border:0;border-radius:99px;padding:12px 18px;background:var(--navy);color:#fff;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 6px 20px rgba(6,24,66,.35)}
+#helpBtn span{color:#ffa43a}
+#helpPanel{position:fixed;right:18px;bottom:76px;z-index:12;width:360px;max-width:calc(100vw - 24px);height:480px;max-height:calc(100vh - 100px);background:#fff;border-radius:16px;box-shadow:0 12px 40px rgba(6,24,66,.3);display:flex;flex-direction:column;overflow:hidden}
+#helpPanel header{position:static;padding:12px 14px;background:var(--navy);color:#fff;display:flex;justify-content:space-between;align-items:center;border:0;flex-wrap:nowrap}
+#helpPanel header b span{color:#ffa43a}#helpPanel header button{background:none;border:0;color:#fff;font-size:18px;cursor:pointer}
+#helpMsgs{flex:1;overflow-y:auto;padding:12px;background:var(--bg);display:flex;flex-direction:column;gap:8px}
+.bub{max-width:86%;padding:8px 12px;border-radius:14px;font-size:14px;line-height:1.45;word-wrap:break-word}
+.bub.me{align-self:flex-end;background:var(--brand);color:#fff;border-bottom-right-radius:4px}.bub.ai{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+.sugg{display:flex;flex-wrap:wrap;gap:6px}.sugg button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 11px;font:inherit;font-size:13px;color:var(--brand);cursor:pointer}
+#helpForm{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}#helpForm input{flex:1}
+#helpNote{font-size:11px;color:var(--muted);padding:0 12px 8px;background:#fff}
 </style>
 </head>
 <body>
@@ -114,6 +125,13 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
   </main>
 </div>
 
+<button id="helpBtn" hidden>💬 <span>Help</span></button>
+<div id="helpPanel" hidden>
+  <header><b>Campus<span>Launch</span> Assistant</b><button id="helpClose" aria-label="Close">✕</button></header>
+  <div id="helpMsgs"></div>
+  <form id="helpForm"><input id="helpIn" maxlength="500" placeholder="Ask how to use CampusLaunch…" autocomplete="off"><button class="btn">Send</button></form>
+  <div id="helpNote">AI can make mistakes. Don’t share passwords or personal details.</div>
+</div>
 <dialog id="projDlg"><button class="x" data-close>✕</button><form id="projForm"></form></dialog>
 <dialog id="detDlg"><button class="x" data-close>✕</button><div id="detBody"></div></dialog>
 <dialog id="userDlg"><button class="x" data-close>✕</button><div id="userBody"></div></dialog>
@@ -156,7 +174,7 @@ function saveToken(t, remember) {
 // ----- Login gate: nobody sees the app until they sign in -----
 async function loadMe() {
   let m = null; loadMe.err = ""; if (token) { try { m = await api("/me"); } catch (e) { loadMe.err = e.message; if (e.status === 401) saveToken(null); } } me = m;
-  $("#auth").hidden = !!me; $("#app").hidden = !me;
+  $("#auth").hidden = !!me; $("#app").hidden = !me; $("#helpBtn").hidden = !me; if (!me) { $("#helpPanel").hidden = true; HELP.length = 0; $("#helpMsgs").innerHTML = ""; }
   if (!me) return renderAuth();
   $("#nav").innerHTML = [["explore","Explore"],["dashboard","Dashboard"],["profile","Profile"],...(me.role === "admin" ? [["admin","Admin"]] : [])]
     .map(([k, l]) => `<button data-view="${k}" class="${k === view ? "on" : ""}">${l}</button>`).join("");
@@ -242,6 +260,28 @@ async function openProject(id) {
     <div class="row">${act}</div>`;
   if (!$("#detDlg").open) $("#detDlg").showModal();
 }
+
+// ----- Help assistant -----
+const HELP = [];
+function helpBubble(role, text) { const d = document.createElement("div"); d.className = "bub " + role; d.innerHTML = esc(text).replace(/\n/g, "<br>"); $("#helpMsgs").appendChild(d); $("#helpMsgs").scrollTop = 1e6; return d; }
+function helpStart() {
+  if ($("#helpMsgs").children.length) return;
+  helpBubble("ai", "Hi! I can help you use CampusLaunch. What would you like to know?");
+  const s = document.createElement("div"); s.className = "sugg";
+  ["How do I post an idea?", "How do I join a team?", "Why can’t I post or join?"].forEach(q => { const b = document.createElement("button"); b.textContent = q; b.onclick = () => { s.remove(); helpSend(q); }; s.appendChild(b); });
+  $("#helpMsgs").appendChild(s);
+}
+async function helpSend(text) {
+  text = text.trim(); if (!text) return;
+  helpBubble("me", text); HELP.push({ role: "user", content: text });
+  const wait = helpBubble("ai", "Thinking…");
+  try { const r = await api("/assistant", "POST", { messages: HELP.slice(-8) }); wait.innerHTML = esc(r.reply).replace(/\n/g, "<br>"); HELP.push({ role: "assistant", content: r.reply }); }
+  catch (e) { wait.textContent = e.message; HELP.pop(); }
+  $("#helpMsgs").scrollTop = 1e6;
+}
+$("#helpBtn").onclick = () => { $("#helpPanel").hidden = !$("#helpPanel").hidden; if (!$("#helpPanel").hidden) { helpStart(); $("#helpIn").focus(); } };
+$("#helpClose").onclick = () => $("#helpPanel").hidden = true;
+$("#helpForm").addEventListener("submit", e => { e.preventDefault(); const v = $("#helpIn").value; $("#helpIn").value = ""; helpSend(v); });
 
 // ----- A teammate's profile (skills, contact, GitHub projects) -----
 async function openUser(uid) {
