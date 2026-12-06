@@ -810,7 +810,7 @@ def assistant_provider():
 
 
 def ask_gemini(msgs):
-    model = os.getenv("GEMINI_MODEL","gemini-4-hydrogen")  # copy the exact name from Google AI Studio if this one stops working
+    model = os.getenv("GEMINI_MODEL","gemini-3.8-flash")  # copy the exact name from Google AI Studio if this one stops working
     if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
         raise ValueError("bad GEMINI_MODEL")
     body = {"systemInstruction": {"parts": [{"text": ASSISTANT_SYSTEM}]},
@@ -882,6 +882,8 @@ def assistant(d: AssistantIn, creds: Optional[HTTPAuthorizationCredentials] = De
     provider, reply = assistant_provider(), ""
     try:
         reply = ask_gemini(msgs) if provider == "gemini" else ask_claude(msgs) if provider == "claude" else ""
+    except httpx.HTTPStatusError as e:
+        print("Assistant HTTP error:", provider, e.response.status_code, e.response.text[:500], flush=True)
     except Exception as e:
         print("Assistant error:", provider, type(e).__name__, str(e)[:300], flush=True)  # shows the real reason in the hosting logs
     return {"reply": reply or faq_answer(msgs[-1]["content"])}  # free FAQ answer if the AI is off, out of quota, or failed
