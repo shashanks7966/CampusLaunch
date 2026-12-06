@@ -810,7 +810,7 @@ def assistant_provider():
 
 
 def ask_gemini(msgs):
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")  # copy the exact name from Google AI Studio if this one stops working
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash","gemini-4-hydrogen")  # copy the exact name from Google AI Studio if this one stops working
     if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
         raise ValueError("bad GEMINI_MODEL")
     body = {"systemInstruction": {"parts": [{"text": ASSISTANT_SYSTEM}]},
