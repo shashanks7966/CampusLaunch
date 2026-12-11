@@ -294,6 +294,19 @@ def clean_contact(email, phone):
     return email, phone
 
 
+def phone_key(phone):
+    return re.sub(r"\D", "", phone or "")[-10:]  # +91 98765 43210 and 9876543210 count as the same number
+
+
+def check_contact_unique(db, email, phone, exclude_id=0):
+    """Reject an email or phone number that another account already uses."""
+    if email and db.execute("SELECT 1 FROM users WHERE lower(email)=%s AND id!=%s", (email, exclude_id)).fetchone():
+        raise HTTPException(409, "This email is already used by another account")
+    if phone and db.execute("SELECT 1 FROM users WHERE RIGHT(regexp_replace(phone,'\\D','','g'),10)=%s AND id!=%s",
+                            (phone_key(phone), exclude_id)).fetchone():
+        raise HTTPException(409, "This phone number is already used by another account")
+
+
 @app.post("/register", status_code=201)
 def register(d: Reg, db=Depends(get_db)):
     usn = d.usn.strip().upper()
@@ -302,6 +315,7 @@ def register(d: Reg, db=Depends(get_db)):
         raise HTTPException(400, "Please add a phone number or email so project owners can reach you")
     if db.execute("SELECT 1 FROM users WHERE usn=%s", (usn,)).fetchone():
         raise HTTPException(409, "USN already registered")
+    check_contact_unique(db, email, phone)
     salt = secrets.token_hex(16)
     uid = insert(db, "INSERT INTO users(usn,name,college,department,year,email,phone,salt,pw) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                  (usn, d.name, d.college, d.department, d.year, email, phone, salt, hash_pw(d.password, salt)))
@@ -347,6 +361,8 @@ def update_me(d: Profile, u=Depends(current_user), db=Depends(get_db)):
         if not (email or phone):
             raise HTTPException(400, "Keep at least one contact detail (phone or email)")
         data["email"], data["phone"] = email, phone
+        check_contact_unique(db, email if email != (u["email"] or "").lower() else "",
+                             phone if phone_key(phone) != phone_key(u["phone"]) else "", u["id"])  # only changed values
     if data:
         db.execute(f"UPDATE users SET {','.join(k + '=%s' for k in data)} WHERE id=%s", (*data.values(), u["id"]))
     return {"ok": True}
@@ -737,6 +753,8 @@ def oauth_callback(provider: str, request: Request, code: str = "", state: str =
     else:
         new = row is None
         if new:  # first social login: create the account, USN and college are added afterwards
+            if email and db.execute("SELECT 1 FROM users WHERE lower(email)=%s", (email,)).fetchone():
+                email = ""  # that email already belongs to another account; the student adds a contact later
             salt = secrets.token_hex(16)
             uid = insert(db, "INSERT INTO users(name,college,email,salt,pw) VALUES(%s,'',%s,%s,%s)", (name, email, salt, hash_pw(secrets.token_urlsafe(32), salt)))
             db.execute("INSERT INTO social_accounts(user_id,provider,provider_id,handle) VALUES(%s,%s,%s,%s)", (uid, provider, pid, handle))
