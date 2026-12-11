@@ -90,6 +90,35 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 .sugg{display:flex;flex-wrap:wrap;gap:6px}.sugg button{border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 11px;font:inherit;font-size:13px;color:var(--brand);cursor:pointer}
 #helpForm{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}#helpForm input{flex:1}
 #helpNote{font-size:11px;color:var(--muted);padding:0 12px 8px;background:#fff}
+
+/* ---- Login page polish ---- */
+.left{position:relative;overflow:hidden;justify-content:center;gap:44px;background:radial-gradient(120% 80% at 0% 0%,#0b2a73 0%,#061842 55%,#040f2c 100%)}
+.left::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.09) 1px,transparent 1px);background-size:26px 26px;-webkit-mask-image:linear-gradient(180deg,#000,transparent 85%);mask-image:linear-gradient(180deg,#000,transparent 85%);pointer-events:none}
+.left>*{position:relative;z-index:1}
+.left>.orb{position:absolute;z-index:0;border-radius:50%;filter:blur(60px);opacity:.5;pointer-events:none}
+.o1{width:320px;height:320px;background:#0055cc;top:-90px;right:-80px;animation:drift 14s ease-in-out infinite}
+.o2{width:260px;height:260px;background:#f66406;bottom:-90px;left:-70px;opacity:.38;animation:drift 18s ease-in-out infinite reverse}
+.o3{width:180px;height:180px;background:#fe9b03;top:46%;right:12%;opacity:.16;animation:drift 22s ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(28px,-22px) scale(1.12)}}
+.left .fcard{animation:rise .7s cubic-bezier(.2,.7,.2,1) both,bob 6s ease-in-out .8s infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.hero-l{max-width:420px}
+.hero-l .eyebrow{animation:rise .6s .15s both}
+.hero-l h2{font-size:38px;line-height:1.12;margin:10px 0 14px;letter-spacing:-.02em;color:#fff;animation:rise .6s .25s both}
+.hero-l .grad{background:linear-gradient(90deg,#ff9a3d,#fe9b03,#ffd08a,#ff9a3d);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
+@keyframes shine{to{background-position:200% center}}
+.hero-l>p{animation:rise .6s .35s both;margin:0 0 26px}
+.feat{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.feat li{display:flex;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);backdrop-filter:blur(6px);animation:rise .6s both;transition:transform .25s,background .25s,border-color .25s}
+.feat li:nth-child(1){animation-delay:.5s}.feat li:nth-child(2){animation-delay:.65s}.feat li:nth-child(3){animation-delay:.8s}
+.feat li:hover{transform:translateX(6px);background:rgba(255,255,255,.1);border-color:rgba(254,155,3,.55)}
+.feat i{flex:none;width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:linear-gradient(135deg,#f66406,#fe9b03)}
+.feat svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.feat b{display:block;font-size:15px;color:#fff}.feat span{font-size:13px;color:#b9c6dd}
+.form>*{animation:rise .5s both}.form>*:nth-child(2){animation-delay:.05s}.form>*:nth-child(3){animation-delay:.1s}.form>*:nth-child(n+4){animation-delay:.15s}
+.right{background:linear-gradient(180deg,#fff,#f6f9ff)}
+@media(prefers-reduced-motion:reduce){.left *,.left::before,.form>*{animation:none!important}}
 </style>
 </head>
 <body>
@@ -97,7 +126,17 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 <div id="auth">
   <div class="left">
     <div class="fcard" role="img" aria-label="CampusLaunch: Learn, Connect, Grow"></div>
-    <div><div class="eyebrow">Build together</div><p>Find your people, shape a bold idea, and ship projects that make campus better.</p></div>
+    <div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div>
+    <div class="hero-l">
+      <div class="eyebrow">Build together</div>
+      <h2>Turn <span class="grad">ideas</span> into projects that <span class="grad">ship.</span></h2>
+      <p>Find your people, shape a bold idea, and ship projects that make campus better.</p>
+      <ul class="feat">
+        <li><i><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg></i><div><b>Post your idea</b><span>Describe it, set the roles you need</span></div></li>
+        <li><i><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.3c1.8.8 3 2.5 3 4.7"/></svg></i><div><b>Find teammates</b><span>Match by skills and interests</span></div></li>
+        <li><i><svg viewBox="0 0 24 24"><path d="M5 19c0-6 4-11 14-14 0 10-5 14-11 14M5 19l3-3M9 15l-2.5-.5L4 17l3 .5"/></svg></i><div><b>Build and launch</b><span>Manage requests and grow your team</span></div></li>
+      </ul>
+    </div>
   </div>
   <div class="right"><form class="form" id="authForm"><div class="mfull" role="img" aria-label="CampusLaunch: Learn, Connect, Grow"></div><p class="muted">Connecting to the server… after a quiet spell it can take up to a minute to wake up. Please wait.</p></form></div>
 </div>
