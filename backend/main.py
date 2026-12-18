@@ -573,11 +573,19 @@ def github_repos(handle):
 
 @app.get("/users/{uid}/profile")
 def user_profile(uid: int, u=Depends(current_user), db=Depends(get_db)):
-    if uid != u["id"] and u["role"] != "admin" and not db.execute(CAN_VIEW_SQL, {"v": u["id"], "t": uid}).fetchone():
-        raise HTTPException(403, "You can only view people on your projects, or people asking to join them")
-    p = db.execute("SELECT id,usn,name,college,department,year,skills,interests,email,phone FROM users WHERE id=%s", (uid,)).fetchone()
+    related = uid == u["id"] or u["role"] == "admin" or bool(db.execute(CAN_VIEW_SQL, {"v": u["id"], "t": uid}).fetchone())
+    if not related and not db.execute("SELECT 1 FROM projects WHERE owner_id=%s LIMIT 1", (uid,)).fetchone():
+        raise HTTPException(403, "You can only view people on your projects, people asking to join them, or a project's owner")
+    p = db.execute("SELECT id,usn,name,college,department,year,skills,interests,email,phone,created_at FROM users WHERE id=%s", (uid,)).fetchone()
     if not p:
         raise HTTPException(404, "Student not found")
+    if uid != u["id"] and u["role"] != "admin":  # phone numbers stay private so nobody gets spam calls
+        p["phone_hidden"] = bool(p.pop("phone"))
+        if not related:  # someone only looking at a project owner: no contact details at all until they are on the team
+            p.pop("email"); p["contact_hidden"] = True; p["phone_hidden"] = False
+    p["member_since"] = (p.pop("created_at") or "")[:10]
+    p["led_count"] = db.execute("SELECT COUNT(*) AS n FROM projects WHERE owner_id=%s", (uid,)).fetchone()["n"]
+    p["joined_count"] = db.execute("SELECT COUNT(*) AS n FROM members m JOIN projects pr ON pr.id=m.project_id WHERE m.user_id=%s AND pr.owner_id!=%s", (uid, uid)).fetchone()["n"]
     p["projects"] = q(db, "SELECT p.id,p.title,p.status,m.role FROM members m JOIN projects p ON p.id=m.project_id WHERE m.user_id=%s ORDER BY p.id DESC LIMIT 10", (uid,))
     h = github_handle(db, uid)
     p["github"] = {"handle": h, "url": "https://github.com/" + h} if h else None
@@ -594,7 +602,7 @@ DASHBOARD_SQL = "SELECT " + ", ".join([
     _rows("SELECT id,title,status,category FROM projects WHERE owner_id=%(u)s ORDER BY id DESC") + " AS mine",
     _rows("SELECT p.id,p.title,p.status,p.category,m.role FROM members m JOIN projects p ON p.id=m.project_id "
           "WHERE m.user_id=%(u)s AND p.owner_id!=%(u)s ORDER BY p.id DESC") + " AS joined",
-    _rows("SELECT r.id,p.id AS project_id,p.title,us.id AS user_id,us.name,us.skills,us.email,us.phone FROM requests r "
+    _rows("SELECT r.id,p.id AS project_id,p.title,us.id AS user_id,us.name,us.skills,us.email,(COALESCE(us.phone,'')<>'') AS phone_hidden FROM requests r "
           "JOIN projects p ON p.id=r.project_id JOIN users us ON us.id=r.user_id "
           "WHERE p.owner_id=%(u)s AND r.status='pending' ORDER BY r.id DESC") + " AS incoming",
     _rows("SELECT r.status,p.id AS project_id,p.title FROM requests r JOIN projects p ON p.id=r.project_id "
