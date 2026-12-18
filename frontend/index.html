@@ -119,6 +119,7 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 .form>*{animation:rise .5s both}.form>*:nth-child(2){animation-delay:.05s}.form>*:nth-child(3){animation-delay:.1s}.form>*:nth-child(n+4){animation-delay:.15s}
 .right{background:linear-gradient(180deg,#fff,#f6f9ff)}
 @media(prefers-reduced-motion:reduce){.left *,.left::before,.form>*{animation:none!important}}
+.trust{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 2px}.trust span{font-size:13px;padding:5px 11px;border-radius:99px;background:#eef4ff;color:#27406e;border:1px solid #d6e3ff}.trust b{color:#0b2a73}
 </style>
 </head>
 <body>
@@ -192,7 +193,7 @@ const ini = n => (n || "?").split(" ").map(w => w[0]).slice(0, 2).join("").toUpp
 const ord = y => ["", "1st", "2nd", "3rd"][y] || y + "th";
 const date = s => esc((s || "").slice(0, 16));
 const incomplete = () => me && (!me.usn || !me.college || !(me.email || me.phone));
-const contact = x => [x.phone && `📞 <a href="tel:${esc(x.phone)}">${esc(x.phone)}</a>`, x.email && `✉️ <a href="mailto:${esc(x.email)}">${esc(x.email)}</a>`].filter(Boolean).join(" &nbsp; ") || "<span class='muted'>No contact added</span>";
+const contact = x => [x.phone && `📞 <a href="tel:${esc(x.phone)}">${esc(x.phone)}</a>`, x.email && `✉️ <a href="mailto:${esc(x.email)}">${esc(x.email)}</a>`, x.phone_hidden && `🔒 <span class="muted">Phone is private</span>`, x.contact_hidden && `🔒 <span class="muted">Contact details are shared once you join the team</span>`].filter(Boolean).join(" &nbsp; ") || "<span class='muted'>No contact added</span>";
 
 function toast(m, bad) { const t = $("#toast"); t.textContent = m; t.className = "show" + (bad ? " bad" : ""); clearTimeout(toast.t); toast.t = setTimeout(() => t.className = "", 3500); }
 async function api(path, method = "GET", body) {
@@ -294,7 +295,7 @@ async function openProject(id) {
     <b>Roles needed</b><div>${split(p.roles_needed).map(r => `<span class="rc">${esc(r)}</span>`).join("") || "Open to all"}</div>
     <b style="display:block;margin-top:12px">Skills wanted</b><div>${split(p.required_skills).map(r => `<span class="rc">${esc(r)}</span>`).join("") || "—"}</div>
     <h2>Team (${p.members.length}/${p.team_size})</h2><ul class="list">${p.members.map(m => `<li><span>${esc(m.name)} <span class="muted">· ${esc(m.department)}</span>${m.email || m.phone ? `<br><span style="font-size:13px">${contact(m)}</span>` : ""}</span>
-      <span><span class="badge">${esc(m.role)}</span> ${p.is_member || admin ? `<button class="btn ghost sm" data-act="profile" data-id="${m.id}">Profile</button>` : ""} ${owner ? `<button class="btn ghost sm" data-act="role" data-id="${id}" data-uid="${m.id}" data-role="${esc(m.role)}">Set role</button>` : ""}</span></li>`).join("")}</ul>
+      <span><span class="badge">${esc(m.role)}</span> ${p.is_member || admin || (me && m.id === p.owner_id) ? `<button class="btn ghost sm" data-act="profile" data-id="${m.id}">Profile</button>` : ""} ${owner ? `<button class="btn ghost sm" data-act="role" data-id="${id}" data-uid="${m.id}" data-role="${esc(m.role)}">Set role</button>` : ""}</span></li>`).join("")}</ul>
     <div class="row">${act}</div>`;
   if (!$("#detDlg").open) $("#detDlg").showModal();
 }
@@ -330,6 +331,7 @@ async function openUser(uid) {
         ${r.description ? `<br><span class="muted" style="font-size:13px">${esc(r.description)}</span>` : ""}</span></li>`).join("") : `<li class="muted">No public repositories yet</li>`) : "";
   $("#userBody").innerHTML = `<div style="display:flex;gap:14px;align-items:center"><div class="av" style="width:56px;height:56px;font-size:18px;cursor:default">${ini(p.name)}</div>
     <div><h2 style="margin:0">${esc(p.name)}</h2><div class="muted">${esc(p.usn || "No USN yet")} · ${esc(p.department || "—")} · ${ord(p.year)} Year</div><div class="muted">${esc(p.college)}</div></div></div>
+    <div class="trust"><span><b>${p.led_count}</b> project${p.led_count === 1 ? "" : "s"} led</span><span><b>${p.joined_count}</b> joined</span>${p.member_since ? `<span>Member since <b>${esc(p.member_since)}</b></span>` : ""}${p.github ? `<span>GitHub connected</span>` : ""}</div>
     <h4>Contact</h4><div>${contact(p)}</div><h4>Skills</h4><div>${list(p.skills)}</div><h4>Interests</h4><div>${list(p.interests)}</div>
     <h4>GitHub${p.github ? ` · <a href="${esc(p.github.url)}" target="_blank" rel="noopener">@${esc(p.github.handle)}</a>` : ""}</h4>
     ${p.github ? `<ul class="list">${repos}</ul>` : `<div class="muted">No GitHub account connected</div>`}
