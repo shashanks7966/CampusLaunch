@@ -120,6 +120,9 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 .right{background:linear-gradient(180deg,#fff,#f6f9ff)}
 @media(prefers-reduced-motion:reduce){.left *,.left::before,.form>*{animation:none!important}}
 .trust{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 2px}.trust span{font-size:13px;padding:5px 11px;border-radius:99px;background:#eef4ff;color:#27406e;border:1px solid #d6e3ff}.trust b{color:#0b2a73}
+.rbanner{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:14px 0;padding:12px 16px;border-radius:14px;background:#fff6e6;border:1px solid #ffd99a;color:#5a3b00}
+.rrow{display:grid;gap:8px;padding:14px 0;border-bottom:1px solid #e6ebf5}.rrow .badge{justify-self:start}
+.rrow .rs,.rrow .rc2{width:100%;padding:9px 10px;border:1px solid #cfd9ec;border-radius:10px;font:inherit}.rw{font-size:14px;display:flex;gap:8px;align-items:center}
 </style>
 </head>
 <body>
@@ -174,6 +177,7 @@ dialog::backdrop{background:rgba(20,33,61,.5);backdrop-filter:blur(3px)}
 <dialog id="projDlg"><button class="x" data-close>✕</button><form id="projForm"></form></dialog>
 <dialog id="detDlg"><button class="x" data-close>✕</button><div id="detBody"></div></dialog>
 <dialog id="userDlg"><button class="x" data-close>✕</button><div id="userBody"></div></dialog>
+<dialog id="rateDlg"><button class="x" data-close>✕</button><div id="rateBody"></div></dialog>
 <div id="toast"></div>
 
 <script>
@@ -283,8 +287,8 @@ async function openProject(id) {
   const p = await api("/projects/" + id); openId = id;
   const owner = p.owner_id === me.id, admin = me.role === "admin", full = p.members.length >= p.team_size;
   let act;
-  if (owner) act = `<button class="btn ghost" data-act="edit" data-id="${id}">Edit</button><button class="btn danger" data-act="del" data-id="${id}">Delete</button>`;
-  else if (p.is_member) act = `<button class="btn ghost" data-act="leave" data-id="${id}">Leave project</button>`;
+  if (owner) act = `${p.status === "Completed" ? `<button class="btn" data-act="rate" data-id="${id}">⭐ Rate teammates</button>` : ""}<button class="btn ghost" data-act="edit" data-id="${id}">Edit</button><button class="btn danger" data-act="del" data-id="${id}">Delete</button>`;
+  else if (p.is_member) act = `${p.status === "Completed" ? `<button class="btn" data-act="rate" data-id="${id}">⭐ Rate teammates</button>` : ""}<button class="btn ghost" data-act="leave" data-id="${id}">Leave project</button>`;
   else if (p.my_request === "pending") act = `<button class="btn" disabled>Request pending</button>`;
   else act = `<button class="btn" data-act="req" data-id="${id}" ${full ? "disabled" : ""}>${full ? "Team is full" : p.my_request === "rejected" ? "Request again" : "Request to join"}</button>`;
   if (admin && !owner) act += `<button class="btn danger" data-act="del" data-id="${id}">Remove (admin)</button>`;
@@ -331,7 +335,7 @@ async function openUser(uid) {
         ${r.description ? `<br><span class="muted" style="font-size:13px">${esc(r.description)}</span>` : ""}</span></li>`).join("") : `<li class="muted">No public repositories yet</li>`) : "";
   $("#userBody").innerHTML = `<div style="display:flex;gap:14px;align-items:center"><div class="av" style="width:56px;height:56px;font-size:18px;cursor:default">${ini(p.name)}</div>
     <div><h2 style="margin:0">${esc(p.name)}</h2><div class="muted">${esc(p.usn || "No USN yet")} · ${esc(p.department || "—")} · ${ord(p.year)} Year</div><div class="muted">${esc(p.college)}</div></div></div>
-    <div class="trust"><span><b>${p.led_count}</b> project${p.led_count === 1 ? "" : "s"} led</span><span><b>${p.joined_count}</b> joined</span>${p.member_since ? `<span>Member since <b>${esc(p.member_since)}</b></span>` : ""}${p.github ? `<span>GitHub connected</span>` : ""}</div>
+    <div class="trust"><span><b>${p.led_count}</b> project${p.led_count === 1 ? "" : "s"} led</span><span><b>${p.joined_count}</b> joined</span>${p.member_since ? `<span>Member since <b>${esc(p.member_since)}</b></span>` : ""}${p.github ? `<span>GitHub connected</span>` : ""}<span>${p.rating.avg ? `⭐ <b>${p.rating.avg}</b> (${p.rating.count} reviews) · <b>${p.rating.again_pct}%</b> would work again` : p.rating.count ? `⭐ ${p.rating.count} review${p.rating.count === 1 ? "" : "s"} so far` : "⭐ No reviews yet"}</span></div>
     <h4>Contact</h4><div>${contact(p)}</div><h4>Skills</h4><div>${list(p.skills)}</div><h4>Interests</h4><div>${list(p.interests)}</div>
     <h4>GitHub${p.github ? ` · <a href="${esc(p.github.url)}" target="_blank" rel="noopener">@${esc(p.github.handle)}</a>` : ""}</h4>
     ${p.github ? `<ul class="list">${repos}</ul>` : `<div class="muted">No GitHub account connected</div>`}
@@ -368,8 +372,9 @@ $("#projForm").addEventListener("submit", async e => {
 const mini = p => `<li data-act="open" data-id="${p.id}"><span>${esc(p.title)}</span><span class="badge">${esc(p.role || p.status)}</span></li>`;
 const none = t => `<li class="muted">${t}</li>`;
 async function rDash() {
-  const d = await api("/dashboard");
+  const [d, pend] = await Promise.all([api("/dashboard"), api("/me/pending-ratings")]);
   $("#view").innerHTML = `<div class="eyebrow">Dashboard</div><h1>Welcome back, <em>${esc(me.name.split(" ")[0])}</em></h1>
+    ${pend.map(x => `<div class="rbanner"><span>⭐ <b>${esc(x.title)}</b> is completed. Rate your leader <b>${esc(x.ratee_name)}</b> to be able to join new projects.</span><button class="btn sm" data-act="rate" data-id="${x.project_id}">Rate now</button></div>`).join("")}
     <div class="stats"><div class="stat"><b>${d.mine.length}</b>Active projects</div><div class="stat"><b>${d.joined.length}</b>Projects joined</div>
     <div class="stat"><b>${d.incoming.length}</b>Pending requests</div><div class="stat"><b>${d.notifications.filter(n => !n.is_read).length}</b>New notifications</div></div>
     <div class="cols"><div>
@@ -412,8 +417,29 @@ async function rAdmin() {
     <h2>Platform activity</h2><ul class="list">${s.activity.map(a => `<li><span>${esc(a.text)}</span><span class="muted">${date(a.created_at)}</span></li>`).join("")}</ul>`;
 }
 
+// ----- Teammate ratings -----
+async function openRate(pid) {
+  const r = await api(`/projects/${pid}/ratings`);
+  $("#rateBody").innerHTML = `<div class="eyebrow">Teammate ratings</div><h2 style="margin:4px 0">${esc(r.title)}</h2>
+    <p class="muted">Be honest and fair. It helps future teams decide who to work with. The leader must be rated.</p>
+    ${r.people.map(x => x.done ? `<div class="rrow"><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.role)}</span><span class="badge">✓ Rated</span></div>` : `<div class="rrow" data-pu="${x.id}">
+      <div><b>${esc(x.name)}</b> <span class="muted">· ${esc(x.role)}</span>${x.is_leader ? ` <span class="badge">Leader · required</span>` : ""}</div>
+      <select class="rs"><option value="5">★★★★★  Excellent</option><option value="4">★★★★☆  Good</option><option value="3">★★★☆☆  Okay</option><option value="2">★★☆☆☆  Poor</option><option value="1">★☆☆☆☆  Very poor</option></select>
+      <label class="rw"><input type="checkbox" class="ra" checked> Would work with again</label>
+      <input class="rc2" maxlength="300" placeholder="Optional short comment (private, seen by admins only)">
+      <button class="btn sm" data-act="submitrate" data-id="${pid}:${x.id}">Submit rating</button></div>`).join("") || `<p class="muted">There is nobody else to rate.</p>`}
+    <div class="row"><button class="btn ghost" data-close>Close</button></div>`;
+  if (!$("#rateDlg").open) $("#rateDlg").showModal();
+}
+async function submitRate(key) {
+  const [pid, uid] = key.split(":"), row = document.querySelector(`#rateBody [data-pu="${uid}"]`);
+  await api(`/projects/${pid}/ratings`, "POST", { ratee_id: +uid, stars: +row.querySelector(".rs").value, would_again: row.querySelector(".ra").checked, comment: row.querySelector(".rc2").value });
+  toast("Rating submitted"); await openRate(pid);
+}
+
 // ----- Click handling -----
 const actions = {
+  rate: id => openRate(id), submitrate: key => submitRate(key),
   open: id => openProject(id), profile: id => openUser(id), edit: id => openForm(id),
   logout: () => { saveToken(null); loadMe(); toast("Logged out"); },
   demo: async () => { const r = await api("/demo", "POST"); await afterLogin(r.token, false, "Demo Mode: signed in as Demo Student"); },
@@ -431,7 +457,7 @@ const actions = {
   rej: async id => { await api(`/requests/${id}/reject`, "POST"); toast("Request rejected"); },
   deluser: async id => { if (!confirm("Delete this student and their projects?")) return; await api("/admin/users/" + id, "DELETE"); toast("Student deleted"); },
 };
-const NOREFRESH = ["profile", "connect", "open", "edit", "logout", "demo", "forgot", "switch", "eye", "clear", "next", "back"];
+const NOREFRESH = ["rate", "profile", "connect", "open", "edit", "logout", "demo", "forgot", "switch", "eye", "clear", "next", "back"];
 document.addEventListener("click", async e => {
   const t = e.target;
   if (t.closest("[data-close]")) return t.closest("dialog").close();
