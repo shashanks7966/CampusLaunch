@@ -490,6 +490,14 @@ def decide(rid, accept, u, db):
     return {"ok": True}
 
 
+@app.delete("/projects/{pid}/request")
+def withdraw_request(pid: int, u=Depends(current_user), db=Depends(get_db)):
+    r = db.execute("DELETE FROM requests WHERE project_id=%s AND user_id=%s AND status='pending' RETURNING id", (pid, u["id"])).fetchone()
+    if not r:
+        raise HTTPException(404, "You have no pending request for this project")
+    return {"ok": True}
+
+
 @app.post("/requests/{rid}/accept")
 def accept(rid: int, u=Depends(current_user), db=Depends(get_db)):
     return decide(rid, True, u, db)
