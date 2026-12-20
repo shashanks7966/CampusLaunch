@@ -289,7 +289,7 @@ async function openProject(id) {
   let act;
   if (owner) act = `${p.status === "Completed" ? `<button class="btn" data-act="rate" data-id="${id}">⭐ Rate teammates</button>` : ""}<button class="btn ghost" data-act="edit" data-id="${id}">Edit</button><button class="btn danger" data-act="del" data-id="${id}">Delete</button>`;
   else if (p.is_member) act = `${p.status === "Completed" ? `<button class="btn" data-act="rate" data-id="${id}">⭐ Rate teammates</button>` : ""}<button class="btn ghost" data-act="leave" data-id="${id}">Leave project</button>`;
-  else if (p.my_request === "pending") act = `<button class="btn" disabled>Request pending</button>`;
+  else if (p.my_request === "pending") act = `<button class="btn" disabled>Request pending</button><button class="btn ghost" data-act="withdraw" data-id="${id}">Withdraw request</button>`;
   else act = `<button class="btn" data-act="req" data-id="${id}" ${full ? "disabled" : ""}>${full ? "Team is full" : p.my_request === "rejected" ? "Request again" : "Request to join"}</button>`;
   if (admin && !owner) act += `<button class="btn danger" data-act="del" data-id="${id}">Remove (admin)</button>`;
   $("#detBody").innerHTML = `<div class="eyebrow">${esc(p.category)} · ${esc(p.status)}</div><h2 style="margin:4px 0">${esc(p.title)}</h2>
@@ -382,7 +382,7 @@ async function rDash() {
         <span class="acts"><button class="btn ghost sm" data-act="profile" data-id="${r.user_id}">Profile</button><button class="btn ok sm" data-act="acc" data-id="${r.id}">Accept</button><button class="btn danger sm" data-act="rej" data-id="${r.id}">Reject</button></span></li>`).join("") || none("No pending requests")}</ul>
       <h2>My projects</h2><ul class="list">${d.mine.map(mini).join("") || none("You haven’t posted an idea yet")}</ul>
       <h2>Projects I joined</h2><ul class="list">${d.joined.map(mini).join("") || none("Not on any team yet")}</ul>
-      <h2>My requests</h2><ul class="list">${d.sent.map(r => `<li data-act="open" data-id="${r.project_id}"><span>${esc(r.title)}</span><span class="badge">${esc(r.status)}</span></li>`).join("") || none("No requests sent")}</ul>
+      <h2>My requests</h2><ul class="list">${d.sent.map(r => `<li data-act="open" data-id="${r.project_id}"><span>${esc(r.title)}</span><span class="acts"><span class="badge">${esc(r.status)}</span>${r.status === "pending" ? `<button class="btn ghost sm" data-act="withdraw" data-id="${r.project_id}">Withdraw</button>` : ""}</span></li>`).join("") || none("No requests sent")}</ul>
     </div><div>
       <h2>Notifications</h2><ul class="list">${d.notifications.map(n => `<li class="${n.is_read ? "" : "unread"}"><span>${esc(n.text)}</span><span class="muted">${date(n.created_at)}</span></li>`).join("") || none("Nothing yet")}</ul>
       <h2>Recommended for you</h2><ul class="list">${d.recommended.map(p => `<li data-act="open" data-id="${p.id}"><span>${esc(p.title)}</span><span class="badge">${p.score ? p.score + " skill match" : esc(p.category)}</span></li>`).join("") || none("Add skills in your profile for recommendations")}</ul>
@@ -451,6 +451,7 @@ const actions = {
   back: () => { $("#s1").hidden = false; $("#s2").hidden = true; $("#stepLbl").textContent = "Step 1 of 2"; },
   connect: async p => { const r = await api(`/auth/${p}/link`, "POST"); location.href = r.url; },
   req: async id => { await api(`/projects/${id}/request`, "POST"); toast("Request sent to the project owner"); },
+  withdraw: async id => { if (!confirm("Withdraw your request to join this project?")) return; await api(`/projects/${id}/request`, "DELETE"); toast("Request withdrawn"); },
   leave: async id => { await api(`/projects/${id}/leave`, "DELETE"); toast("You left the project"); },
   del: async id => { if (!confirm("Delete this project permanently?")) return; await api("/projects/" + id, "DELETE"); $("#detDlg").close(); openId = null; toast("Project deleted"); },
   acc: async id => { await api(`/requests/${id}/accept`, "POST"); toast("Request accepted"); },
