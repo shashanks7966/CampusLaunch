@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS notifications(
   text TEXT NOT NULL, is_read INTEGER DEFAULT 0, created_at {TS});
 CREATE TABLE IF NOT EXISTS activity(
   id SERIAL PRIMARY KEY, text TEXT NOT NULL, created_at {TS});
+CREATE TABLE IF NOT EXISTS ratings(
+  id SERIAL PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ratee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  stars INTEGER NOT NULL, would_again INTEGER DEFAULT 1, comment TEXT DEFAULT '',
+  created_at {TS}, UNIQUE(project_id, rater_id, ratee_id));
 CREATE TABLE IF NOT EXISTS social_accounts(
   id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider TEXT NOT NULL, provider_id TEXT NOT NULL, handle TEXT DEFAULT '', created_at {TS}, UNIQUE(provider, provider_id));
@@ -198,10 +204,10 @@ SAMPLE_CONTACTS = {"DEMO001": "demo@campuslaunch.example", "1XX21CS002": "aarav@
 def init_db():
     with pool.connection() as db:
         db.execute(SCHEMA)
-        for t in ("users", "projects", "members", "requests", "notifications", "activity", "social_accounts"):
+        for t in ("users", "projects", "members", "requests", "notifications", "activity", "social_accounts", "ratings"):
             db.execute(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")  # keeps Supabase's public web API away from these tables
         db.execute("ALTER TABLE users ALTER COLUMN usn DROP NOT NULL")  # upgrade for existing databases
-        for col in ("projects(owner_id)", "members(user_id)", "requests(user_id)", "requests(project_id)", "notifications(user_id)", "social_accounts(user_id)"):
+        for col in ("projects(owner_id)", "members(user_id)", "requests(user_id)", "requests(project_id)", "notifications(user_id)", "social_accounts(user_id)", "ratings(ratee_id)"):
             db.execute(f"CREATE INDEX IF NOT EXISTS idx_{col.replace('(', '_').replace(')', '')} ON {col}")  # keeps lookups fast as data grows
         if not db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             seed(db)  # sample data is only added to an empty database
@@ -428,7 +434,7 @@ def edit_project(pid: int, d: ProjectIn, u=Depends(current_user), db=Depends(get
                 d.team_size, d.location, d.meeting_time, d.roles_needed, d.branch_restrictions, pid))
     if d.status != p["status"]:
         for m in q(db, "SELECT user_id FROM members WHERE project_id=%s AND user_id!=%s", (pid, u["id"])):
-            notify(db, m["user_id"], f"“{d.title}” is now {d.status}")
+            notify(db, m["user_id"], f"“{d.title}” is now {d.status}" + (". Please rate your teammates" if d.status == "Completed" else ""))
         log(db, f"“{d.title}” moved to {d.status}")
     return {"ok": True}
 
@@ -448,6 +454,8 @@ def delete_project(pid: int, u=Depends(current_user), db=Depends(get_db)):
 @app.post("/projects/{pid}/request", status_code=201)
 def request_join(pid: int, u=Depends(student_user), db=Depends(get_db)):
     p = get_project(db, pid)
+    if pending_leader_ratings(db, u["id"]):
+        raise HTTPException(403, "Please rate the leader of your completed project before joining a new one (Dashboard → Rate now)")
     if db.execute("SELECT 1 FROM members WHERE project_id=%s AND user_id=%s", (pid, u["id"])).fetchone():
         raise HTTPException(409, "You are already on this team")
     if db.execute("SELECT COUNT(*) AS c FROM members WHERE project_id=%s", (pid,)).fetchone()["c"] >= p["team_size"]:
@@ -513,6 +521,62 @@ def set_role(pid: int, uid: int, d: RoleIn, u=Depends(current_user), db=Depends(
     db.execute("UPDATE members SET role=%s WHERE project_id=%s AND user_id=%s", (d.role, pid, uid))
     if uid != u["id"]:
         notify(db, uid, f"Your role in “{p['title']}” is now {d.role}")
+    return {"ok": True}
+
+
+# ---------- Teammate ratings ----------
+MIN_RATING_TEAM = 3  # tiny teams are easy to game, so ratings open from 3 members
+
+
+class RateIn(BaseModel):
+    ratee_id: int
+    stars: int = Field(ge=1, le=5)
+    would_again: bool = True
+    comment: str = Field("", max_length=300)
+
+
+def pending_leader_ratings(db, uid):
+    """Completed projects where this member still has to rate the leader."""
+    return q(db, "SELECT p.id AS project_id, p.title, p.owner_id AS ratee_id, ow.name AS ratee_name FROM members m "
+                 "JOIN projects p ON p.id=m.project_id JOIN users ow ON ow.id=p.owner_id "
+                 "WHERE m.user_id=%s AND p.status='Completed' AND p.owner_id!=%s "
+                 "AND (SELECT COUNT(*) FROM members x WHERE x.project_id=p.id)>=%s "
+                 "AND NOT EXISTS (SELECT 1 FROM ratings r WHERE r.project_id=p.id AND r.rater_id=%s AND r.ratee_id=p.owner_id)",
+             (uid, uid, MIN_RATING_TEAM, uid))
+
+
+@app.get("/me/pending-ratings")
+def my_pending_ratings(u=Depends(current_user), db=Depends(get_db)):
+    return pending_leader_ratings(db, u["id"])
+
+
+@app.get("/projects/{pid}/ratings")
+def project_ratings(pid: int, u=Depends(current_user), db=Depends(get_db)):
+    p = get_project(db, pid)
+    team = q(db, "SELECT u.id,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.project_id=%s ORDER BY m.joined_at,u.id", (pid,))
+    if not any(m["id"] == u["id"] for m in team):
+        raise HTTPException(403, "Only team members can rate teammates")
+    if p["status"] != "Completed":
+        raise HTTPException(400, "You can rate teammates once the project is marked Completed")
+    if len(team) < MIN_RATING_TEAM:
+        raise HTTPException(400, f"Ratings open for teams of {MIN_RATING_TEAM} or more members")
+    done = {r["ratee_id"] for r in q(db, "SELECT ratee_id FROM ratings WHERE project_id=%s AND rater_id=%s", (pid, u["id"]))}
+    return {"title": p["title"], "people": [{"id": m["id"], "name": m["name"], "role": m["role"],
+                                             "is_leader": m["id"] == p["owner_id"], "done": m["id"] in done}
+                                            for m in team if m["id"] != u["id"]]}
+
+
+@app.post("/projects/{pid}/ratings", status_code=201)
+def rate_teammate(pid: int, d: RateIn, u=Depends(current_user), db=Depends(get_db)):
+    project_ratings(pid, u, db)  # same checks as the list: member, completed, big enough team
+    if d.ratee_id == u["id"]:
+        raise HTTPException(400, "You can't rate yourself")
+    if not db.execute("SELECT 1 FROM members WHERE project_id=%s AND user_id=%s", (pid, d.ratee_id)).fetchone():
+        raise HTTPException(400, "That person was not on this team")
+    if db.execute("SELECT 1 FROM ratings WHERE project_id=%s AND rater_id=%s AND ratee_id=%s", (pid, u["id"], d.ratee_id)).fetchone():
+        raise HTTPException(409, "You already rated this person")
+    db.execute("INSERT INTO ratings(project_id,rater_id,ratee_id,stars,would_again,comment) VALUES(%s,%s,%s,%s,%s,%s)",
+               (pid, u["id"], d.ratee_id, d.stars, 1 if d.would_again else 0, d.comment.strip()))
     return {"ok": True}
 
 
@@ -587,6 +651,8 @@ def user_profile(uid: int, u=Depends(current_user), db=Depends(get_db)):
     p["led_count"] = db.execute("SELECT COUNT(*) AS n FROM projects WHERE owner_id=%s", (uid,)).fetchone()["n"]
     p["joined_count"] = db.execute("SELECT COUNT(*) AS n FROM members m JOIN projects pr ON pr.id=m.project_id WHERE m.user_id=%s AND pr.owner_id!=%s", (uid, uid)).fetchone()["n"]
     p["projects"] = q(db, "SELECT p.id,p.title,p.status,m.role FROM members m JOIN projects p ON p.id=m.project_id WHERE m.user_id=%s ORDER BY p.id DESC LIMIT 10", (uid,))
+    r = db.execute("SELECT COUNT(*) AS n, AVG(stars) AS avg, COALESCE(SUM(would_again),0) AS w FROM ratings WHERE ratee_id=%s", (uid,)).fetchone()
+    p["rating"] = {"count": r["n"]} if r["n"] < 3 else {"count": r["n"], "avg": round(float(r["avg"]), 1), "again_pct": round(100 * r["w"] / r["n"])}
     h = github_handle(db, uid)
     p["github"] = {"handle": h, "url": "https://github.com/" + h} if h else None
     p["repos"] = github_repos(h) if h else None  # None means GitHub could not be reached
